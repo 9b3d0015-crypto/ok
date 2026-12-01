@@ -1,0 +1,162 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>夜市對對碰</title>
+<style>
+:root{--bg:#e6eef4;--board:#fff;--cell:#eef3f8;--ink:#14213d;--sub:#5a6b85;--hot:#e63946;--sel:#ffb703;
+box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+:root:not([data-theme="light"]){}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#0e1626;--board:#18243b;--cell:#223250;--ink:#f4f1e8;--sub:#9fb0cc}}
+:root[data-theme="dark"]{--bg:#0e1626;--board:#18243b;--cell:#223250;--ink:#f4f1e8;--sub:#9fb0cc}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0}
+body{background:var(--bg);color:var(--ink);font-family:"Noto Sans TC","PingFang TC","Microsoft JhengHei",sans-serif;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;padding:12px;user-select:none;-webkit-user-select:none}
+h1{margin:0;font-size:clamp(26px,6vw,36px);letter-spacing:.12em;font-weight:900}
+.hud{display:flex;gap:10px;width:min(92vw,480px)}
+.hud div{flex:1;background:var(--board);border-radius:14px;padding:8px 10px;text-align:center}
+.hud small{display:block;color:var(--sub);font-size:12px}
+.hud b{font-size:22px;font-variant-numeric:tabular-nums}
+#time.low{color:var(--hot)}
+#board{position:relative;width:min(92vw,480px);aspect-ratio:1;background:var(--board);border-radius:18px;padding:6px;touch-action:none}
+#grid{position:relative;width:100%;height:100%}
+.t{position:absolute;width:12.5%;height:12.5%;padding:2px;transition:left .22s ease,top .22s ease,transform .2s,opacity .22s}
+.t i{display:flex;width:100%;height:100%;align-items:center;justify-content:center;background:var(--cell);border-radius:12px;font-style:normal;font-size:min(8.2vw,40px);line-height:1}
+.t.sel i{outline:3px solid var(--sel);transform:scale(.9)}
+.t.pop{transform:scale(0);opacity:0}
+#over{position:absolute;inset:0;background:rgba(10,16,30,.82);border-radius:18px;display:none;flex-direction:column;align-items:center;justify-content:center;gap:10px;color:#fff;text-align:center}
+#over.on{display:flex}
+#over h2{margin:0;font-size:28px}
+button{font:inherit;font-weight:700;background:var(--hot);color:#fff;border:0;border-radius:12px;padding:10px 26px;cursor:pointer}
+button:focus-visible{outline:3px solid var(--sel);outline-offset:2px}
+.tip{color:var(--sub);font-size:13px;margin:0}
+@media (prefers-reduced-motion:reduce){.t{transition:none}}
+</style>
+</head>
+<body>
+<h1>夜市對對碰</h1>
+<div class="hud">
+  <div><small>分數（目標 1000）</small><b id="score">0</b></div>
+  <div><small>剩餘秒數</small><b id="time">45</b></div>
+  <div><small>最高分</small><b id="best">0</b></div>
+</div>
+<div id="board">
+  <div id="grid"></div>
+  <div id="over"><h2 id="ot">時間到！</h2><p id="final"></p><button id="again">再玩一次</button></div>
+</div>
+<p class="tip">第一次交換時開始計時，45 秒內達到 1000 分就過關。</p>
+<script>
+const N=8,TIME=45,TARGET=1000,T=['🧋','🍍','🍜','🍧','🥟','🍡'];
+const $=id=>document.getElementById(id),sleep=ms=>new Promise(r=>setTimeout(r,ms));
+const gridEl=$('grid');
+let g,score,left,busy,sel,start,best=0,timer,deadline,timesUp;
+try{best=+localStorage.getItem('dd-best')||0}catch(e){}
+$('best').textContent=best;
+
+function place(t,r,c){t.r=r;t.c=c;t.el.style.left=c*12.5+'%';t.el.style.top=r*12.5+'%'}
+function mk(r,c,type,fromRow){
+  const el=document.createElement('div');el.className='t';el.innerHTML='<i>'+T[type]+'</i>';
+  const t={type,el,r,c};
+  el.style.left=c*12.5+'%';el.style.top=(fromRow??r)*12.5+'%';
+  gridEl.appendChild(el);
+  if(fromRow!==undefined)requestAnimationFrame(()=>requestAnimationFrame(()=>place(t,r,c)));
+  return t;
+}
+function init(){
+  gridEl.innerHTML='';g=[];
+  for(let r=0;r<N;r++){g.push([]);for(let c=0;c<N;c++){
+    let ty;do{ty=Math.random()*T.length|0}while(
+      (c>1&&g[r][c-1].type===ty&&g[r][c-2].type===ty)||(r>1&&g[r-1][c].type===ty&&g[r-2][c].type===ty));
+    g[r][c]=mk(r,c,ty);
+  }}
+  if(!hasMove())init();
+}
+function find(){
+  const s=new Set();
+  for(let r=0;r<N;r++)for(let c=0;c<N-2;c++){const a=g[r][c],b=g[r][c+1],d=g[r][c+2];
+    if(a&&b&&d&&a.type===b.type&&b.type===d.type){s.add(a);s.add(b);s.add(d)}}
+  for(let c=0;c<N;c++)for(let r=0;r<N-2;r++){const a=g[r][c],b=g[r+1][c],d=g[r+2][c];
+    if(a&&b&&d&&a.type===b.type&&b.type===d.type){s.add(a);s.add(b);s.add(d)}}
+  return s;
+}
+function swapData(a,b){g[a.r][a.c]=b;g[b.r][b.c]=a;const ar=a.r,ac=a.c;place(a,b.r,b.c);place(b,ar,ac)}
+function hasMove(){
+  for(let r=0;r<N;r++)for(let c=0;c<N;c++)for(const[dr,dc]of[[0,1],[1,0]]){
+    const r2=r+dr,c2=c+dc;if(r2>=N||c2>=N)continue;
+    const a=g[r][c],b=g[r2][c2];g[r][c]=b;g[r2][c2]=a;
+    const ok=find().size>0;g[r][c]=a;g[r2][c2]=b;if(ok)return true;
+  }
+  return false;
+}
+function setSel(t){if(sel)sel.el.classList.remove('sel');sel=t;if(t)t.el.classList.add('sel')}
+function startTimer(){
+  deadline=Date.now()+TIME*1000;
+  timer=setInterval(()=>{
+    left=Math.max(0,(deadline-Date.now())/1000);
+    $('time').textContent=Math.ceil(left);$('time').classList.toggle('low',left<=10);
+    if(left<=0){clearInterval(timer);timesUp=true;if(!busy)finish(false)}
+  },100);
+}
+async function trySwap(a,b){
+  busy=true;setSel(null);
+  if(!timer)startTimer();
+  swapData(a,b);await sleep(230);
+  if(!find().size){swapData(a,b);await sleep(230);if(timesUp){finish(false);return}busy=false;return}
+  await resolve();
+  if(score>=TARGET){finish(true);return}
+  if(timesUp){finish(false);return}
+  if(!hasMove()){await sleep(300);init()}
+  busy=false;
+}
+async function resolve(){
+  let combo=0,m;
+  while((m=find()).size){
+    combo++;score+=m.size*10*combo;$('score').textContent=score;
+    m.forEach(t=>t.el.classList.add('pop'));
+    await sleep(240);
+    m.forEach(t=>{t.el.remove();g[t.r][t.c]=null});
+    for(let c=0;c<N;c++){
+      let w=N-1;
+      for(let r=N-1;r>=0;r--)if(g[r][c]){const t=g[r][c];g[r][c]=null;g[w][c]=t;place(t,w,c);w--}
+      for(let r=w,k=1;r>=0;r--,k++)g[r][c]=mk(r,c,Math.random()*T.length|0,-k);
+    }
+    await sleep(300);
+  }
+}
+function finish(win){
+  clearInterval(timer);busy=true;
+  if(score>best){best=score;$('best').textContent=best;try{localStorage.setItem('dd-best',best)}catch(e){}}
+  $('ot').textContent=win?'過關！':'時間到！';
+  $('final').textContent=win?'你在 '+(TIME-left).toFixed(1)+' 秒內拿到 '+score+' 分':'最終分數 '+score+'，還差 '+(TARGET-score)+' 分過關';
+  $('over').classList.add('on');
+}
+function cellAt(e){
+  const b=gridEl.getBoundingClientRect();
+  const c=Math.floor((e.clientX-b.left)/b.width*N),r=Math.floor((e.clientY-b.top)/b.height*N);
+  return(r>=0&&r<N&&c>=0&&c<N)?g[r][c]:null;
+}
+const adj=(a,b)=>Math.abs(a.r-b.r)+Math.abs(a.c-b.c)===1;
+$('board').addEventListener('pointerdown',e=>{
+  if(busy||timesUp)return;const t=cellAt(e);if(!t)return;
+  if(sel&&sel!==t&&adj(sel,t)){trySwap(sel,t);return}
+  setSel(t);start={t,x:e.clientX,y:e.clientY};
+});
+$('board').addEventListener('pointermove',e=>{
+  if(!start||busy)return;
+  const dx=e.clientX-start.x,dy=e.clientY-start.y,lim=gridEl.clientWidth/N*.4;
+  if(Math.hypot(dx,dy)<lim)return;
+  const a=start.t;start=null;
+  let r=a.r,c=a.c;
+  if(Math.abs(dx)>Math.abs(dy))c+=dx>0?1:-1;else r+=dy>0?1:-1;
+  if(r>=0&&r<N&&c>=0&&c<N)trySwap(a,g[r][c]);
+});
+addEventListener('pointerup',()=>{start=null});
+function newGame(){clearInterval(timer);timer=null;timesUp=false;score=0;left=TIME;busy=false;sel=null;start=null;
+  $('score').textContent=0;$('time').textContent=TIME;$('time').classList.remove('low');
+  $('over').classList.remove('on');init()}
+$('again').onclick=newGame;
+newGame();
+</script>
+</body>
+</html>
